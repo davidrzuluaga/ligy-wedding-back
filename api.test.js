@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile, mkdtemp } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import Postgres from "embedded-postgres";
 import request from "supertest";
-import { database } from "./db.js";
+import { migrate } from "./migrations/index.js";
+import { database, createConnection } from "./db.js";
 import { createApp } from "./app.js";
 import { profiles } from "./helpers/challenges.js";
 
@@ -25,9 +26,10 @@ test("Express with PostgreSQL, RLS and persisted sessions", async (t) => {
   await pg.start();
   const client = pg.getPgClient();
   await client.connect();
-  let data;
+  let data, owner;
   t.after(async () => {
     await data?.close();
+    await owner?.close();
     await client.end();
     await pg.stop();
   });
@@ -36,21 +38,29 @@ test("Express with PostgreSQL, RLS and persisted sessions", async (t) => {
       password +
       "'",
   );
-  const sql = await readFile(new URL("./schema.sql", import.meta.url), "utf8");
-  await client.query(sql);
-  await client.query(
-    'GRANT wedding_api TO wedding_app; GRANT ALL ON guests TO anon; CREATE POLICY "Permitir lectura publica de invitados" ON guests TO anon USING(true)',
+  owner = createConnection(
+    "postgres://postgres:" + password + "@127.0.0.1:" + port + "/postgres",
   );
-  await client.query(
-    "INSERT INTO guests(name,code) VALUES('Legacy','old-code')",
-  );
-  await client.query(sql);
+  await client.query(`CREATE TABLE guests(
+    id uuid PRIMARY KEY,code text NOT NULL UNIQUE,name text NOT NULL,phone text,
+    passes integer NOT NULL DEFAULT 1,confirmed_passes integer NOT NULL DEFAULT 0,
+    status text NOT NULL DEFAULT 'pending',dietary_preference text,dietary_notes text,notes text,
+    created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL);
+    GRANT ALL ON guests TO anon;
+    CREATE POLICY "Permitir lectura publica de invitados" ON guests TO anon USING(true);
+    INSERT INTO guests(id,name,code,created_at,updated_at,notes) VALUES
+    (gen_random_uuid(),'Legacy','old-code',now(),now(),NULL),
+    (gen_random_uuid(),'Board','__ORDEN_MEJIA__',now(),now(),'{"stage":"verified","passedOrder":1}');`);
+  assert.equal((await migrate(owner)).length, 3);
+  assert.deepEqual(await migrate(owner), []);
+  await client.query("GRANT wedding_api TO wedding_app");
   await client.query("SET ROLE anon");
   await assert.rejects(client.query("SELECT * FROM guests"), { code: "42501" });
   await client.query("RESET ROLE");
   data = database(
     "postgres://wedding_app:" + password + "@127.0.0.1:" + port + "/postgres",
   );
+  assert.equal((await data.Progress.findByPk("mejia")).passedOrder, 1);
   const origin = "http://localhost:5173";
   const opts = { password, origin, secret: randomUUID(), deadline: Infinity };
   const app = createApp(data, opts);

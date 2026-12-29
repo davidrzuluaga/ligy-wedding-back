@@ -1,6 +1,6 @@
 # Wedding API
 
-Node.js 24, Express 5, Sequelize 6 and PostgreSQL. This is a separate service from the Vite frontend. It can use the existing Supabase PostgreSQL database via a direct or session-pool connection.
+Node.js 24, Express 5, Sequelize 6 and PostgreSQL. This is a separate service from the Vite frontend. It can use Neon PostgreSQL via a direct or pooled TLS connection.
 
 ## Local checks
 
@@ -8,8 +8,8 @@ Run npm ci, then npm test. Tests use isolated temporary PostgreSQL with a restri
 
 ## Persistent database and cutover
 
-1. Back up PostgreSQL and export any unsynced data from the old admin panel before switching. The frontend clears the old local guest cache. Compare public.guests with schema.sql, especially members (JSONB). Test on a staging copy. Stop old writers for cutover.
-2. Run schema.sql as the table owner with role creation privileges in the SQL editor or with psql -v ON_ERROR_STOP=1 -f schema.sql. The transaction creates missing tables and columns, preserves guests and tracking history, creates unique invitation tokens, removes the four old public policies and revokes browser grants. It also sets up the wedding_api group role. Check for any other grants, exposed views or functions in your deployment.
+1. Back up PostgreSQL before switching. Set MIGRATION_DATABASE_URL in the ignored .env to an owner connection with role creation privileges. Use sslmode=verify-full for Neon. If unset, migrations use DATABASE_URL.
+2. Run `npm run migrate`. Sequelize runs the numbered PostgreSQL scripts under migrations/ in a transaction with an advisory lock. The wedding_migrations ledger prevents replay. Add new numbered files for future changes. The existing guests table gains invitation tokens, party members, tracking, defaults and constraints. The session store uses wedding_sessions. Legacy board rows are copied into caballero_progress and retained in guests for compatibility. No guest data is seeded.
 3. Create a dedicated login with a generated password using the database console or psql. For example, in psql run the following, entering the password at the prompt.
 
 ```sql

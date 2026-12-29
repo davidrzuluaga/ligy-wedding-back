@@ -1,9 +1,10 @@
 // Local only. No production credentials or connection strings are read.
 import { randomUUID } from "node:crypto";
-import { readFile, mkdtemp } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import Postgres from "embedded-postgres";
-import { database } from "./db.js";
+import { migrate } from "./migrations/index.js";
+import { database, createConnection } from "./db.js";
 import { createApp } from "./app.js";
 
 const port = 54000 + Math.floor(Math.random() * 1000);
@@ -21,9 +22,11 @@ await pg.initialise();
 await pg.start();
 const client = pg.getPgClient();
 await client.connect();
-await client.query(
-  await readFile(new URL("./schema.sql", import.meta.url), "utf8"),
+const owner = createConnection(
+  "postgres://postgres:" + dbPassword + "@127.0.0.1:" + port + "/postgres",
 );
+await migrate(owner);
+await owner.close();
 await client.query(
   "CREATE ROLE wedding_app LOGIN PASSWORD '" +
     dbPassword +

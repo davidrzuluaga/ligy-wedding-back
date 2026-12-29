@@ -1,40 +1,24 @@
-import { Op } from "sequelize";
 import { profiles } from "../helpers/challenges.js";
-export function boardService({ db, Guest }) {
+export function boardService({ db, Progress }) {
   async function board(transaction) {
-    const rows = await Guest.findAll({
-      where: { code: { [Op.in]: profiles.map((p) => p.dbCode) } },
-      transaction,
-    });
+    const rows = await Progress.findAll({ transaction, raw: true });
     const result = {};
-    for (const { id, dbCode } of profiles) {
-      const row = rows.find((r) => r.code === dbCode);
-      let info = {};
-      try {
-        info = JSON.parse(row?.notes || "{}") || {};
-      } catch {
-        /* legacy plain notes */
-      }
-      const stage =
-        row?.status === "confirmed"
-          ? "accepted"
-          : info.stage === "verified"
-            ? "verified"
-            : "locked";
+    for (const { id } of profiles) {
+      const row = rows.find((r) => r.id === id);
       result[id] = {
         id,
-        stage,
-        passedOrder: Number(info.passedOrder) || null,
-        oathSigned: stage === "accepted",
-        verifiedAt: info.verifiedAt || null,
-        acceptedAt: info.acceptedAt || null,
+        stage: row?.stage ?? "locked",
+        passedOrder: row?.passedOrder ?? null,
+        oathSigned: row?.stage === "accepted",
+        verifiedAt: row?.verifiedAt ?? null,
+        acceptedAt: row?.acceptedAt ?? null,
         updatedAt: row?.updatedAt,
       };
     }
     return result;
   }
 
-  function advance({ id, dbId, dbCode }, accept) {
+  function advance({ id }, accept) {
     return db.transaction(async (transaction) => {
       await db.query("SELECT pg_advisory_xact_lock(31012027)", { transaction });
       const all = await board(transaction);
@@ -52,20 +36,10 @@ export function boardService({ db, Guest }) {
         item.acceptedAt ||= now;
       }
       item.updatedAt = now;
-      await Guest.upsert(
-        {
-          id: dbId,
-          code: dbCode,
-          name: "[ORDEN] " + id,
-          passes: 1,
-          status: item.oathSigned ? "confirmed" : "pending",
-          confirmedPasses: item.oathSigned ? 1 : 0,
-          notes: JSON.stringify(item),
-        },
-        {
-          transaction,
-          fields: ["status", "confirmedPasses", "notes", "updatedAt"],
-        },
+      const { stage, passedOrder, verifiedAt, acceptedAt } = item;
+      await Progress.upsert(
+        { id, stage, passedOrder, verifiedAt, acceptedAt },
+        { transaction },
       );
       return item;
     });

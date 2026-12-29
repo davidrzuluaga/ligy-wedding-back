@@ -1,4 +1,3 @@
-BEGIN;
 -- 1. Crear tabla de invitados
 CREATE TABLE IF NOT EXISTS public.guests (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -58,4 +57,3 @@ DROP POLICY IF EXISTS wedding_server ON public.guests;
 CREATE POLICY wedding_server ON public.guests TO wedding_api USING (true) WITH CHECK (true);
 DROP POLICY IF EXISTS wedding_server ON public.wedding_sessions;
 CREATE POLICY wedding_server ON public.wedding_sessions TO wedding_api USING (true) WITH CHECK (true);
-COMMIT;

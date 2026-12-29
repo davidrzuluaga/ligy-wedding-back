@@ -1,34 +1,49 @@
-import { Sequelize, DataTypes as T } from "sequelize";
+import { Sequelize } from "sequelize";
 import pg from "pg";
 import session from "express-session";
 import connect from "connect-pg-simple";
 
-export function database(url) {
-  const db = new Sequelize(url, { logging: false, dialect: "postgres" });
-  const Guest = db.define(
-    "Guest",
+import { defineGuest } from "./models/guest.js";
+import { defineProgress } from "./models/progress.js";
+
+// Sequelize's Postgres adapter does not forward enableChannelBinding.
+class PostgresClient extends pg.Client {
+  constructor(config) {
+    super({ ...config, enableChannelBinding: true });
+  }
+}
+
+export function createConnection(url) {
+  const parsed = new URL(url);
+  const ssl = parsed.searchParams.get("sslmode");
+  return new Sequelize(
+    parsed.pathname.slice(1),
+    decodeURIComponent(parsed.username),
+    decodeURIComponent(parsed.password),
     {
-      id: { type: T.UUID, primaryKey: true, defaultValue: T.UUIDV4 },
-      invitationToken: { type: T.UUID, defaultValue: T.UUIDV4 },
-      code: T.TEXT,
-      name: T.TEXT,
-      phone: T.TEXT,
-      passes: T.INTEGER,
-      confirmedPasses: T.INTEGER,
-      members: T.JSONB,
-      status: T.TEXT,
-      dietaryPreference: T.TEXT,
-      dietaryNotes: T.TEXT,
-      notes: T.TEXT,
-      sentAt: T.DATE,
-      openedAt: T.DATE,
-      lastOpenedAt: T.DATE,
-      openCount: T.INTEGER,
+      dialect: "postgres",
+      host: parsed.hostname,
+      port: Number(parsed.port || 5432),
+      logging: false,
+      dialectModule: { ...pg, Client: PostgresClient },
+      dialectOptions: {
+        connectionTimeoutMillis: 15000,
+        ssl: ssl && ssl !== "disable" ? { rejectUnauthorized: true } : false,
+      },
     },
-    { tableName: "guests", underscored: true, createdAt: false },
   );
+}
+
+export function database(url) {
+  const db = createConnection(url);
+  const Guest = defineGuest(db);
+  const Progress = defineProgress(db);
   const Store = connect(session);
-  const pool = new pg.Pool({ connectionString: url, max: 3 });
+  const pool = new pg.Pool({
+    connectionString: url,
+    enableChannelBinding: true,
+    max: 3,
+  });
   const store = new Store({
     pool,
     tableName: "wedding_sessions",
@@ -37,6 +52,7 @@ export function database(url) {
   return {
     db,
     Guest,
+    Progress,
     store,
     async close() {
       await store.close();
